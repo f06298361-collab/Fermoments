@@ -38,8 +38,10 @@ app.get('/api/moments/:id', async (req,res) => {
 });
 app.post('/api/moments/:id/gifts', async (req,res) => {
  const parsed = giftSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({error:'Completá tu nombre y tu dedicatoria.'});
- const momentRow = pool ? (await pool.query('SELECT id, opening_date AS "openingDate" FROM moments WHERE id=$1',[req.params.id])).rows[0] : memoryMoments.get(req.params.id);\n const exists = Boolean(momentRow);
- if (!exists) return res.status(404).json({error:'Este momento no existe.'});\n if (momentRow.openingDate && new Date(String(momentRow.openingDate).slice(0,10)+'T00:00:00Z') <= new Date(new Date().toISOString().slice(0,10)+'T00:00:00Z')) return res.status(403).json({error:'Este momento ya llegó a su fecha de apertura y no acepta más regalos.'});
+ const momentRow = pool ? (await pool.query('SELECT id, opening_date AS "openingDate" FROM moments WHERE id=$1',[req.params.id])).rows[0] : memoryMoments.get(req.params.id);
+ const exists = Boolean(momentRow);
+ if (!exists) return res.status(404).json({error:'Este momento no existe.'});
+ if (momentRow.openingDate && new Date(String(momentRow.openingDate).slice(0,10)+'T00:00:00Z') <= new Date(new Date().toISOString().slice(0,10)+'T00:00:00Z')) return res.status(403).json({error:'Este momento ya llegó a su fecha de apertura y no acepta más regalos.'});
  const g = {id:randomBytes(8).toString('hex'), momentId:req.params.id, ...parsed.data, sender:parsed.data.anonymous?'Alguien especial':parsed.data.sender, createdAt:new Date().toISOString()};
  if (pool) await pool.query('INSERT INTO gifts(id,moment_id,sender,message,anonymous,style) VALUES($1,$2,$3,$4,$5,$6)',[g.id,g.momentId,g.sender,g.message,g.anonymous,g.style]);
  else memoryGifts.get(req.params.id)!.push(g);
@@ -49,8 +51,11 @@ app.post('/api/moments/:id/owner', async (req,res) => {
  const key = z.string().min(20).safeParse(req.body?.ownerKey); if (!key.success) return res.status(401).json({error:'Código privado inválido.'});
  const stored = pool ? (await pool.query('SELECT owner_hash FROM moments WHERE id=$1',[req.params.id])).rows[0]?.owner_hash : memoryMoments.get(req.params.id)?.ownerHash;
  if (!stored || !timingSafeEqual(Buffer.from(stored),Buffer.from(hash(key.data)))) return res.status(401).json({error:'Código privado inválido.'});
- const gifts = pool ? (await pool.query('SELECT id,sender,message,anonymous,style,created_at AS "createdAt" FROM gifts WHERE moment_id=$1 ORDER BY created_at',[req.params.id])).rows : memoryGifts.get(req.params.id) || [];
- res.json({gifts});
+ const openingDate = pool ? (await pool.query('SELECT opening_date FROM moments WHERE id=$1',[req.params.id])).rows[0]?.opening_date : memoryMoments.get(req.params.id)?.openingDate;
+ const today = new Date().toISOString().slice(0,10);
+ const locked = Boolean(openingDate && String(openingDate).slice(0,10) > today);
+ const gifts = locked ? [] : pool ? (await pool.query('SELECT id,sender,message,anonymous,style,created_at AS "createdAt" FROM gifts WHERE moment_id=$1 ORDER BY created_at',[req.params.id])).rows : memoryGifts.get(req.params.id) || [];
+ res.json({gifts,locked,openingDate});
 });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.resolve(__dirname,'../dist');
