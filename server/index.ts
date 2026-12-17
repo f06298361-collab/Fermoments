@@ -1,5 +1,6 @@
 import express from 'express';
 import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
 import { Pool } from 'pg';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { z } from 'zod';
 const app = express();
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '1mb' }));
+const writeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 35, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'Demasiados intentos. Esperá unos minutos y volvé a probar.' } });
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : undefined }) : null;
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const token = () => randomBytes(32).toString('base64url');
@@ -16,7 +18,7 @@ const createSchema = z.object({ title: z.string().trim().min(2).max(70), opening
 const giftSchema = z.object({ sender: z.string().trim().min(1).max(60), message: z.string().trim().min(1).max(5000), anonymous: z.boolean().default(false), style: z.enum(['midnight','emerald','gold','rose']).default('emerald') });
 
 async function init() {
- if (!pool) return;
+ if (!pool) { if (process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is required in production; refusing volatile storage.'); return; }
  await pool.query(`CREATE TABLE IF NOT EXISTS moments (id TEXT PRIMARY KEY, title TEXT NOT NULL, opening_date DATE, owner_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
  CREATE TABLE IF NOT EXISTS gifts (id TEXT PRIMARY KEY, moment_id TEXT NOT NULL REFERENCES moments(id) ON DELETE CASCADE, sender TEXT NOT NULL, message TEXT NOT NULL, anonymous BOOLEAN NOT NULL DEFAULT false, style TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
 }
@@ -24,7 +26,7 @@ const memoryMoments = new Map<string, any>();
 const memoryGifts = new Map<string, any[]>();
 app.get('/api/health', (_req,res) => res.json({ ok:true, database: pool ? 'postgres' : 'not-configured' }));
 
-app.post('/api/moments', async (req,res) => {
+app.post('/api/moments', writeLimit, async (req,res) => {
  const parsed = createSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({error:'Revisá el nombre y la fecha.'});
  const id = randomBytes(8).toString('hex'); const ownerKey = token(); const m = { id, title:parsed.data.title, openingDate:parsed.data.openingDate || null };
  if (pool) await pool.query('INSERT INTO moments(id,title,opening_date,owner_hash) VALUES($1,$2,$3,$4)',[id,m.title,m.openingDate,hash(ownerKey)]);
@@ -36,7 +38,7 @@ app.get('/api/moments/:id', async (req,res) => {
  if (!m) return res.status(404).json({error:'Este momento no existe.'});
  res.json({moment:m, giftCount: pool ? Number((await pool.query('SELECT count(*) FROM gifts WHERE moment_id=$1',[req.params.id])).rows[0].count) : (memoryGifts.get(req.params.id)||[]).length});
 });
-app.post('/api/moments/:id/gifts', async (req,res) => {
+app.post('/api/moments/:id/gifts', writeLimit, async (req,res) => {
  const parsed = giftSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({error:'Completá tu nombre y tu dedicatoria.'});
  const momentRow = pool ? (await pool.query('SELECT id, opening_date AS "openingDate" FROM moments WHERE id=$1',[req.params.id])).rows[0] : memoryMoments.get(req.params.id);
  const exists = Boolean(momentRow);
@@ -47,7 +49,7 @@ app.post('/api/moments/:id/gifts', async (req,res) => {
  else memoryGifts.get(req.params.id)!.push(g);
  res.status(201).json({ok:true});
 });
-app.post('/api/moments/:id/owner', async (req,res) => {
+app.post('/api/moments/:id/owner', writeLimit, async (req,res) => {
  const key = z.string().min(20).safeParse(req.body?.ownerKey); if (!key.success) return res.status(401).json({error:'Código privado inválido.'});
  const stored = pool ? (await pool.query('SELECT owner_hash FROM moments WHERE id=$1',[req.params.id])).rows[0]?.owner_hash : memoryMoments.get(req.params.id)?.ownerHash;
  if (!stored || !timingSafeEqual(Buffer.from(stored),Buffer.from(hash(key.data)))) return res.status(401).json({error:'Código privado inválido.'});
