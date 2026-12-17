@@ -60,6 +60,6 @@ app.post('/api/moments/:id/owner', async (req,res) => {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.resolve(__dirname,'../dist');
 app.use(express.static(dist));
-app.get('*', (_req,res) => res.sendFile(path.join(dist,'index.html')));
+app.use((_req,res) => res.sendFile(path.join(dist,'index.html')));
 const port = Number(process.env.PORT || 10000);
 init().then(() => app.listen(port,'0.0.0.0',()=>console.log(`FerMoment listening on ${port}`))).catch(err=>{console.error(err);process.exit(1)});
