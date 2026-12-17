@@ -38,8 +38,8 @@ app.get('/api/moments/:id', async (req,res) => {
 });
 app.post('/api/moments/:id/gifts', async (req,res) => {
  const parsed = giftSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({error:'Completá tu nombre y tu dedicatoria.'});
- const exists = pool ? (await pool.query('SELECT id FROM moments WHERE id=$1',[req.params.id])).rowCount : memoryMoments.has(req.params.id);
- if (!exists) return res.status(404).json({error:'Este momento no existe.'});
+ const momentRow = pool ? (await pool.query('SELECT id, opening_date AS "openingDate" FROM moments WHERE id=$1',[req.params.id])).rows[0] : memoryMoments.get(req.params.id);\n const exists = Boolean(momentRow);
+ if (!exists) return res.status(404).json({error:'Este momento no existe.'});\n if (momentRow.openingDate && new Date(String(momentRow.openingDate).slice(0,10)+'T00:00:00Z') <= new Date(new Date().toISOString().slice(0,10)+'T00:00:00Z')) return res.status(403).json({error:'Este momento ya llegó a su fecha de apertura y no acepta más regalos.'});
  const g = {id:randomBytes(8).toString('hex'), momentId:req.params.id, ...parsed.data, sender:parsed.data.anonymous?'Alguien especial':parsed.data.sender, createdAt:new Date().toISOString()};
  if (pool) await pool.query('INSERT INTO gifts(id,moment_id,sender,message,anonymous,style) VALUES($1,$2,$3,$4,$5,$6)',[g.id,g.momentId,g.sender,g.message,g.anonymous,g.style]);
  else memoryGifts.get(req.params.id)!.push(g);
